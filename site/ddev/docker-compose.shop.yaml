@@ -1,0 +1,104 @@
+# The shop, as services of the DDEV project, written by the build script into .ddev/docker-compose.shop.yaml with the
+# releases in place of @APP_IMAGE@, @DB_IMAGE@ and @NODE_IMAGE@, and the memory cap in place of @MEMORY_LIMIT@.
+#
+#   spree       the back end from its official image: the REST APIs and the admin dashboard (/dashboard), port 3000.
+#               Background jobs are not run in it (as in the vendor's own end-to-end back end): nothing the suite
+#               reads waits on a job.
+#   storefront  the open-source storefront (Next.js), built from its source at a pinned commit in the project folder
+#               (storefront/) by the build script, then served on port 3001. Until it is built, it waits.
+#   postgres    the database.
+#
+# The secret key of the back end is in .ddev/.env.shop, a file only its owner reads, written by the build script
+# (never on a command line). Each service is capped at @MEMORY_LIMIT@. Update checks and usage data are off.
+services:
+  postgres:
+    image: @DB_IMAGE@
+    container_name: ddev-${DDEV_SITENAME}-postgres
+    restart: "no"
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      PGDATA: /var/lib/postgresql/18/docker
+    mem_limit: @MEMORY_LIMIT@
+    labels:
+      com.ddev.site-name: ${DDEV_SITENAME}
+      com.ddev.approot: ${DDEV_APPROOT}
+    volumes:
+      - shop-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 3s
+      retries: 40
+      timeout: 3s
+  spree:
+    image: @APP_IMAGE@
+    container_name: ddev-${DDEV_SITENAME}-spree
+    restart: "no"
+    env_file:
+      - .env.shop
+    environment:
+      DATABASE_URL: postgres://postgres@postgres:5432/spree_production
+      SPREE_HOST: ${DDEV_SITENAME}-admin.${DDEV_TLD}
+      RAILS_FORCE_SSL: "false"
+      RAILS_ASSUME_SSL: "true"
+      SOLID_QUEUE_IN_PUMA: "false"
+      WEB_CONCURRENCY: "0"
+      RAILS_MAX_THREADS: "5"
+      SPREE_TELEMETRY_DISABLED: "1"
+      SPREE_UPDATE_CHECK_DISABLED: "1"
+      SPREE_AGENT_FEEDBACK_DISABLED: "1"
+      DO_NOT_TRACK: "1"
+      # The suite signs in more often than a shop's visitors do, from one address.
+      SPREE_RATE_LIMIT_REGISTER: "1000"
+      SPREE_RATE_LIMIT_LOGIN: "1000"
+      SPREE_RATE_LIMIT_REFRESH: "1000"
+    expose:
+      - "3000"
+    mem_limit: @MEMORY_LIMIT@
+    depends_on:
+      postgres:
+        condition: service_healthy
+    labels:
+      com.ddev.site-name: ${DDEV_SITENAME}
+      com.ddev.approot: ${DDEV_APPROOT}
+    volumes:
+      - shop-storage:/rails/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:3000/up"]
+      interval: 5s
+      retries: 60
+      timeout: 5s
+      start_period: 30s
+  storefront:
+    image: @NODE_IMAGE@
+    container_name: ddev-${DDEV_SITENAME}-storefront
+    restart: "no"
+    user: "${DDEV_UID}:${DDEV_GID}"
+    working_dir: /app
+    environment:
+      HOME: /app/.home
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      DO_NOT_TRACK: "1"
+      PORT: "3001"
+      HOSTNAME: 0.0.0.0
+      SPREE_API_URL: http://spree:3000
+      SPREE_IMAGES_URL: https://${DDEV_SITENAME}-admin.${DDEV_TLD}
+      NEXT_PUBLIC_DEFAULT_COUNTRY: us
+      NEXT_PUBLIC_DEFAULT_LOCALE: en
+      NEXT_PUBLIC_SITE_URL: https://${DDEV_SITENAME}.${DDEV_TLD}
+      VERCEL_ANALYTICS: "false"
+    # The build script builds the storefront in this container once the back end holds its store (the build reads
+    # it); until then the container waits for the built server (its .built mark, written after the build).
+    # The publishable API key it calls the back end with is in .spree-key.env (written by the build script).
+    command: ["sh", "-c", "until [ -f .next/standalone/.built ]; do sleep 3; done; set -a; . ./.spree-key.env; set +a; cd .next/standalone && exec node server.js"]
+    expose:
+      - "3001"
+    mem_limit: @MEMORY_LIMIT@
+    labels:
+      com.ddev.site-name: ${DDEV_SITENAME}
+      com.ddev.approot: ${DDEV_APPROOT}
+    volumes:
+      - ../storefront:/app
+volumes:
+  shop-db:
+  shop-storage:

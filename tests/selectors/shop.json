@@ -1,0 +1,6 @@
+{
+  "css": {
+    "sidebar": "[data-sidebar=\"sidebar\"]",
+    "order confirmation": "h1, h2"
+  }
+}
